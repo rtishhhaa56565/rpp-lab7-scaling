@@ -1,0 +1,75 @@
+# Раздел VI. Финальная схема: всё в Docker.
+#   docker compose up -d --build
+# Наружу опубликован ТОЛЬКО порт балансировщика: клиенты не могут обратиться
+# к экземплярам сервиса напрямую, весь трафик идёт через балансировщик.
+
+# Общие настройки трёх экземпляров сервиса (YAML-якорь, чтобы не повторять их 3 раза).
+x-service: &service
+  build: ./service            # собираем из папки service...
+  image: lab7-service:latest  # ...в ОДИН образ, из него запускаются все 3 экземпляра
+  environment: &service-env
+    PORT: "5000"
+    STORAGE_MODE: postgres
+    DATABASE_URL: postgresql://lab7:lab7@postgres:5432/lab7   # postgres – имя сервиса в сети Docker
+    ENABLE_JOB: "1"
+    JOB_LOCK_KEY: "7001"
+    JOB_INTERVAL_SEC: "10"
+  depends_on:
+    postgres:
+      condition: service_healthy   # стартуем, только когда БД реально принимает подключения
+  restart: unless-stopped
+  # ports НЕ указаны – экземпляры доступны только внутри сети Docker
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: lab7
+      POSTGRES_PASSWORD: lab7
+      POSTGRES_DB: lab7
+      TZ: Asia/Novosibirsk
+      PGTZ: Asia/Novosibirsk
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # создание таблиц при первом старте
+      - pgdata:/var/lib/postgresql/data                          # данные переживают перезапуск
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab7 -d lab7"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  service-1:
+    <<: *service
+    environment:
+      <<: *service-env
+      INSTANCE_ID: service-1
+
+  service-2:
+    <<: *service
+    environment:
+      <<: *service-env
+      INSTANCE_ID: service-2
+
+  service-3:
+    <<: *service
+    environment:
+      <<: *service-env
+      INSTANCE_ID: service-3
+
+  balancer:
+    build: ./balancer
+    environment:
+      PORT: "8000"
+      INSTANCES: service-1:5000,service-2:5000,service-3:5000   # начальный пул экземпляров
+      HEALTH_INTERVAL_SEC: "5"
+      HEALTH_TIMEOUT_SEC: "1"
+    ports:
+      - "${HOST_PORT:-8000}:8000"   # единственный опубликованный порт
+    depends_on:
+      - service-1
+      - service-2
+      - service-3
+    restart: unless-stopped
+
+volumes:
+  pgdata:

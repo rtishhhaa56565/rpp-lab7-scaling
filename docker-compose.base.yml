@@ -1,0 +1,26 @@
+# Раздел I. Базовый этап: в Docker только PostgreSQL 16.
+# Сервис и балансировщик на этом этапе запускаются локально (python service/app.py ...),
+# поэтому порт БД опубликован на хост.
+#   docker compose -f docker-compose.base.yml up -d
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: lab7
+      POSTGRES_PASSWORD: lab7
+      POSTGRES_DB: lab7
+      TZ: Asia/Novosibirsk
+      PGTZ: Asia/Novosibirsk
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata_base:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab7 -d lab7"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata_base:
